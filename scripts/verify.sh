@@ -42,9 +42,9 @@ docker run --rm "$IMAGE" bash -lc '
   grep -A20 "^\[history\]" /home/bun/.codex/config.toml | grep -q "^persistence = \"none\""
   # The tokless package skills are re-linked by the entrypoint, not only at
   # build time — a named volume from an older image never gets the image copy.
-  test -L /home/bun/.claude/skills/ctx-search
-  test -e /home/bun/.claude/skills/ctx-search/SKILL.md
-  test -e /app/skills/ctx-search
+  test -L /home/bun/.claude/skills/ctx-doctor
+  test -e /home/bun/.claude/skills/ctx-doctor/SKILL.md
+  test -e /app/skills/ctx-doctor
   test "$(id -u)" != "0"
   echo "Smoke test passed"
 '

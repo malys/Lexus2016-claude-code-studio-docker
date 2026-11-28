@@ -234,8 +234,8 @@ RUN if [ "$(uname -m)" = x86_64 ]; then \
 
 # tokless's installer skips a TTY-dependent setup step in an unattended
 # `docker build` (it logs "/dev/tty: No such device or address"), so skills
-# bundled inside the packages it installs — e.g. context-mode's ctx-search,
-# ctx-index, etc. — are left under node_modules and never linked into
+# bundled inside the packages it installs — e.g. context-mode's ctx-doctor,
+# ctx-stats, etc. — are left under node_modules and never linked into
 # ~/.claude/skills, where Claude Code (and the mirror step below) look for
 # them. Link them in ourselves.
 RUN for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/*; do \

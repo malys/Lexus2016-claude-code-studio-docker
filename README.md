@@ -128,8 +128,8 @@ is written at the top of `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, between
 files does not last: the tokless wiring that runs at startup rewrites everything
 below its own block. Unset the variable to remove the pinned block.
 
-The tokless-installed package skills (context-mode's `ctx-search`, `ctx-index`,
-`ctx-doctor`, …) are re-linked into `/home/bun/.claude/skills` and mirrored into
+The tokless-installed package skills (context-mode's `ctx-doctor`, `ctx-stats`,
+`ctx-upgrade`, …) are re-linked into `/home/bun/.claude/skills` and mirrored into
 `/app/skills` on every start. They are baked into the image, but both of those
 paths are **named volumes**, and Docker seeds a named volume from the image only
 while the volume is still EMPTY: a volume created by an earlier image keeps its

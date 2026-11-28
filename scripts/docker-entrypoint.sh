@@ -178,8 +178,8 @@ prune_orphan_worktrees() {
 # ~/.claude/skills at BUILD time and mirrors them into /app/skills. Both are
 # named volumes, and Docker seeds a named volume from the image only while that
 # volume is EMPTY: a volume created by an earlier image keeps its old content
-# forever, so skills a newer image added (context-mode's ctx-search, ctx-index,
-# ctx-doctor, ...) never appear. The binary, its MCP servers and ~/.claude.json
+# forever, so skills a newer image added (context-mode's ctx-doctor, ctx-stats,
+# ctx-upgrade, ...) never appear. The binary, its MCP servers and ~/.claude.json
 # are image-layer/entrypoint-managed and stay fine, which is why the symptom
 # reads as "tokless is no longer installed" while `tokless` itself reports every
 # tool green. Re-link on every start; idempotent.
@@ -189,6 +189,16 @@ prune_orphan_worktrees() {
 link_tokless_skills() {
   skills_dir=/home/bun/.claude/skills
   mkdir -p "$skills_dir" /app/skills
+
+  # A package update can drop a skill (context-mode 2.x removed ctx-search,
+  # ctx-index, ctx-insight and ctx-purge). Remove the links made for it here
+  # once their target is gone; any other dangling link is not ours to touch.
+  for link in "$skills_dir"/* /app/skills/*; do
+    [ -L "$link" ] && [ ! -e "$link" ] || continue
+    case "$(readlink "$link")" in
+      /home/bun/.local/lib/node_modules/*) rm -f "$link" ;;
+    esac
+  done
 
   for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/*; do
     [ -d "$pkg_skills" ] || continue
