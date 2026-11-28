@@ -5,6 +5,7 @@ IMAGE="${1:-ccs-full:test}"
 
 docker run --rm "$IMAGE" bash -lc '
   set -e
+  trap "echo \"verify.sh: failed: \$BASH_COMMAND\" >&2" ERR
   command -v claude
   command -v codex
   command -v tokless
@@ -53,6 +54,7 @@ docker run --rm "$IMAGE" bash -lc '
 # idempotent up to the final exec) to check it lands in the registry.
 docker run --rm "$IMAGE" bash -lc '
   set -e
+  trap "echo \"verify.sh: failed: \$BASH_COMMAND\" >&2" ERR
   mkdir -p /app/workspace/smoke-proj
   printf "export const smoke = 1;\n" > /app/workspace/smoke-proj/index.js
   docker-entrypoint.sh true
@@ -67,6 +69,7 @@ docker run --rm "$IMAGE" bash -lc '
 
 docker run --rm --user bun "$IMAGE" bash -lc '
   set -e
+  trap "echo \"verify.sh: failed: \$BASH_COMMAND\" >&2" ERR
   test "$(id -u)" != "0"
   command -v codex
   echo "Non-root entrypoint test passed"
