@@ -22,6 +22,12 @@ on:
     tags:
       - "v*.*.*"
 
+# Every run pushes the same :full tag, so with several in flight the last to
+# finish wins, which can be an older commit. Keep only the newest run per ref.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   packages: write
