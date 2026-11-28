@@ -216,6 +216,22 @@ RUN curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/HoangP8/tok
     && tokless --agents claude,codex --tools "${TOKLESS_TOOLS}" \
     && rm -f /tmp/install.sh
 
+# rtk 1.2.0 and later ship an x86_64 musl binary whose bundled mimalloc uses
+# AVX without checking the CPU (rtk-ai/rtk#5043): it dies with SIGILL on CPUs
+# and VMs without AVX, e.g. a QEMU guest on the default CPU model. Keep the
+# last baseline release next to it; the entrypoint swaps it in only when the
+# installed rtk crashes that way. arm64 is not affected.
+ARG RTK_BASELINE_VERSION=1.1.0
+ARG RTK_BASELINE_SHA256=9454ad1b9489daa57ab0a9f4ebe2faaf4dc82b8a0f26c9e5135151abd7c9378d
+RUN if [ "$(uname -m)" = x86_64 ]; then \
+      mkdir -p /home/bun/.local/lib/rtk-baseline \
+      && curl -fsSL -o /tmp/rtk.tar.gz "https://github.com/rtk-ai/rtk/releases/download/v${RTK_BASELINE_VERSION}/rtk-x86_64-unknown-linux-musl.tar.gz" \
+      && echo "${RTK_BASELINE_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
+      && tar -xzf /tmp/rtk.tar.gz -C /home/bun/.local/lib/rtk-baseline rtk \
+      && rm -f /tmp/rtk.tar.gz \
+      && /home/bun/.local/lib/rtk-baseline/rtk --version; \
+    fi
+
 # tokless's installer skips a TTY-dependent setup step in an unattended
 # `docker build` (it logs "/dev/tty: No such device or address"), so skills
 # bundled inside the packages it installs — e.g. context-mode's ctx-search,

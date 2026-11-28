@@ -15,6 +15,8 @@ docker run --rm "$IMAGE" bash -lc '
   openmemory port --from claude-code --to codex --all >/dev/null
   openmemory port --from codex --to claude-code --all >/dev/null
   command -v tmux
+  test "$(ulimit -c)" = 0
+  [ "$(uname -m)" != x86_64 ] || /home/bun/.local/lib/rtk-baseline/rtk --version
   command -v node
   test "$(bun pm bin -g)" = /home/bun/.bun/bin && test -w /home/bun/.bun/bin
   command -v gh

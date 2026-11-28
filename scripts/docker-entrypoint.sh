@@ -17,6 +17,11 @@ if [ "$(id -u)" = "0" ]; then
     /home/bun/.projectmem /home/bun/.headroom
 fi
 
+# A core dump lands in the crashing process's working directory, usually a
+# project repository, and holds whatever that process had in memory (the
+# commands a hook was given, tokens). Never write one.
+ulimit -c 0
+
 run_as_bun() {
   if [ "$(id -u)" = "0" ]; then
     gosu bun "$@"
@@ -205,6 +210,22 @@ link_tokless_skills() {
     chown -h -R bun:bun "$skills_dir" /app/skills
   fi
 }
+
+# rtk 1.2.0 and later die with SIGILL (exit 132) on CPUs without AVX
+# (rtk-ai/rtk#5043). Run this before tokless: tokless re-downloads an rtk that
+# does not answer --version, which only fetches the same crashing binary. The
+# baseline copy is used only on that crash, so a CPU with AVX keeps the latest.
+use_baseline_rtk() {
+  baseline=/home/bun/.local/lib/rtk-baseline/rtk
+  [ -x "$baseline" ] || return 0
+  rc=0
+  /home/bun/.local/bin/rtk --version >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 132 ] || return 0
+  run_as_bun cp "$baseline" /home/bun/.local/bin/rtk
+  echo "[ccs] rtk: this CPU has no AVX; using $("$baseline" --version) (rtk-ai/rtk#5043)" >&2
+}
+
+use_baseline_rtk
 
 # tokless wires its tools into ~/.claude, ~/.claude.json and ~/.codex at build
 # time. Those paths are usually bind-mounted from the host, which hides the
