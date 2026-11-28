@@ -30,13 +30,4 @@ jobs:
           cache-from: type=gha,scope=ccs-full-test
           cache-to: type=gha,mode=max,scope=ccs-full-test
       - name: Verify image
-        run: |
-          docker run --rm ccs-full:test bash -lc '
-            set -e
-            command -v claude
-            command -v codex
-            command -v tokless
-            command -v openmemory
-            command -v tmux
-            test -f /app/server.js
-          '
+        run: bash scripts/verify.sh ccs-full:test
