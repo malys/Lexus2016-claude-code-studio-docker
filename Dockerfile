@@ -77,6 +77,10 @@ ENV CCS_REPO=${CCS_REPO}
 ENV CCS_REF=${CCS_REF}
 ENV HOME=/home/bun
 ENV PATH=/home/bun/.local/bin:/home/bun/.bun/bin:${PATH}:/opt/agent-tools/bin
+# The oven/bun base sets BUN_INSTALL_BIN=/usr/local/bin, which only root can
+# write: `bun add -g` as bun then fails with EACCES at the link step, so
+# tokless's Bun install path cannot work. Link global bins into bun's home.
+ENV BUN_INSTALL_BIN=/home/bun/.bun/bin
 
 # libatomic1: the Node.js that tokless downloads (v26) links against
 # libatomic.so.1. Without it every tokless npm install (codegraph,
