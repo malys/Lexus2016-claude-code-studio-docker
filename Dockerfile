@@ -68,6 +68,9 @@ ENV HOST=0.0.0.0
 ENV WORKDIR=/app/workspace
 ENV CCS_CONFIG_PATH=/app/data/config.json
 ENV CCS_ENV_PATH=/app/data/.env
+# Every Claude session spawns its own Python/Node MCP servers; glibc's default
+# of 8 malloc arenas per core inflates the RSS of each one for no gain here.
+ENV MALLOC_ARENA_MAX=2
 # What the startup updater tracks. A build pinned to a tag stays on that tag:
 # the updater only reinstalls when the ref resolves to a different commit.
 ENV CCS_REPO=${CCS_REPO}

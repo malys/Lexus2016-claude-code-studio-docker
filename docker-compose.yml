@@ -13,6 +13,10 @@ services:
     #  context: .
     #  dockerfile: Dockerfile
     container_name: claude-code-studio
+    # tini as PID 1: bun does not reap, so exited MCP/tmux children stay zombies.
+    init: true
+    # Hard cap. Each open Claude session costs ~1.2 GB (claude + its MCP servers).
+    mem_limit: ${CCS_MEM_LIMIT:-4g}
     ports:
       - "3000:3000"   # change the host port as needed
     env_file:
