@@ -589,7 +589,7 @@ index_workspace_projects() {
       continue
     fi
     echo "[ccs] CodeGraph: indexing $project (first time; runs in background)" >&2
-    if run_as_bun /home/bun/.local/bin/codegraph init -y "$project" >/dev/null 2>&1; then
+    if run_as_bun "$codegraph" init -y "$project" >/dev/null 2>&1; then
       echo "[ccs] CodeGraph: indexed $project" >&2
     else
       echo "[ccs] CodeGraph: could not index $project; agents fall back to grep there." >&2
@@ -598,7 +598,11 @@ index_workspace_projects() {
   return 0
 }
 
-if [ "${CCS_CODEGRAPH_INDEX:-1}" = "1" ] && [ -x /home/bun/.local/bin/codegraph ]; then
+# Resolved from PATH: tokless installs codegraph with npm (~/.local/bin) or
+# Bun (~/.bun/bin) depending on whether Node.js is present; a fixed path
+# silently disabled this sweep when it moved.
+codegraph="$(command -v codegraph || true)"
+if [ "${CCS_CODEGRAPH_INDEX:-1}" = "1" ] && [ -n "$codegraph" ]; then
   index_workspace_projects &
 fi
 
