@@ -1,0 +1,8 @@
+# Checks this image breaks on purpose, each with its reason.
+failure-threshold: warning
+ignored:
+  - DL3002 # the entrypoint starts as root to chown bind mounts, then drops to bun via gosu
+  - DL3003 # `cd` inside one RUN keeps the step self-contained
+  - DL3006 # the base image is the BUN_IMAGE build arg, tagged where it is declared
+  - DL3008 # apt packages follow the Debian release; versions pins break on every point release
+  - DL4006 # the only pipes feed sha256sum -c, which fails on empty input anyway

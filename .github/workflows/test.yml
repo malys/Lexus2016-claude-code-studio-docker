@@ -25,9 +25,27 @@ jobs:
             CCS_REF=main
             CLAUDE_CODE_VERSION=latest
             CODEX_VERSION=latest
-            TOKLESS_REF=main
-            OPENMEMORY_REF=main
           cache-from: type=gha,scope=ccs-full-test
           cache-to: type=gha,mode=max,scope=ccs-full-test
       - name: Verify image
         run: bash scripts/verify.sh ccs-full:test
+      # Nothing secret may be baked into a layer (the build runs claude/codex
+      # plugin installs and tokless wiring, which write into the home dir).
+      - name: Scan image for secrets
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          image-ref: ccs-full:test
+          scanners: secret
+          exit-code: "1"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh
+      - name: hadolint
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml

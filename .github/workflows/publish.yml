@@ -86,6 +86,29 @@ jobs:
             type=raw,value=full-${{ github.ref_name }},enable=${{ github.event_name == 'push' && github.ref_type == 'tag' }}
             type=raw,value=${{ github.event.inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag != '' }}
 
+      # Scheduled builds pull floating versions (Claude Code, Codex, tokless and
+      # OpenMemory at latest/main), so an upstream change can break the image
+      # without any commit here. Run the smoke test before anything is pushed.
+      # The push below reuses this build's cached layers.
+      - name: Build amd64 image for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          platforms: linux/amd64
+          tags: ccs-full:verify
+          build-args: |
+            CCS_REF=${{ steps.ccs.outputs.ref }}
+            CLAUDE_CODE_VERSION=latest
+            CODEX_VERSION=latest
+          cache-from: type=gha,scope=ccs-full
+          cache-to: type=gha,mode=max,scope=ccs-full
+
+      - name: Verify image
+        run: bash scripts/verify.sh ccs-full:verify
+
       - name: Build and push
         id: build
         uses: docker/build-push-action@v6
@@ -100,8 +123,6 @@ jobs:
             CCS_REF=${{ steps.ccs.outputs.ref }}
             CLAUDE_CODE_VERSION=latest
             CODEX_VERSION=latest
-            TOKLESS_REF=main
-            OPENMEMORY_REF=main
           cache-from: type=gha,scope=ccs-full
           cache-to: type=gha,mode=max,scope=ccs-full
 
@@ -121,7 +142,6 @@ jobs:
             echo "- CCS ref: \\`${{ steps.ccs.outputs.ref }}\\`"
             echo "- Claude Code: latest at build time"
             echo "- Codex CLI: latest at build time"
-            echo "- tokless: main at build time"
-            echo "- OpenMemory: main at build time"
+            echo "- tokless, OpenMemory, Headroom: pinned in the Dockerfile"
             echo "- Platforms: linux/amd64, linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
