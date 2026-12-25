@@ -32,7 +32,7 @@ jobs:
       # Nothing secret may be baked into a layer (the build runs claude/codex
       # plugin installs and tokless wiring, which write into the home dir).
       - name: Scan image for secrets
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ccs-full:test
           scanners: secret
@@ -49,3 +49,5 @@ jobs:
         with:
           dockerfile: Dockerfile
           config: .hadolint.yaml
+          # The action input overrides the config file and defaults to info.
+          failure-threshold: warning
