@@ -282,7 +282,7 @@ EXPOSE 3000
 # Unauthenticated liveness endpoint of CCS. The start period covers a startup
 # that reinstalls CCS (CCS_AUTO_UPDATE=1) before the server listens.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null || exit 1
+  CMD ["sh", "-c", "curl -fsS \"http://127.0.0.1:${PORT:-3000}/api/health\" >/dev/null"]
 
 # The container starts as root so the entrypoint can fix ownership of bind-mounted
 # host volumes (Docker creates missing bind-mount dirs as root) before dropping to
