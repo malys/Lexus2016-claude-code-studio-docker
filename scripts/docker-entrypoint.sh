@@ -20,7 +20,16 @@ fi
 # A core dump lands in the crashing process's working directory, usually a
 # project repository, and holds whatever that process had in memory (the
 # commands a hook was given, tokens). Never write one.
+# shellcheck disable=SC3045 # dash and bash both implement ulimit -c
 ulimit -c 0
+
+# Some orchestrators (Cosmos auto-update among them) recreate the container
+# with the OLD container's Env, which overrides the image ENV: a PATH from an
+# older image hides /opt/agent-tools/bin (headroom), and the oven/bun default
+# BUN_INSTALL_BIN=/usr/local/bin makes every `bun add -g` as bun fail EACCES.
+case ":$PATH:" in *:/opt/agent-tools/bin:*) ;; *) PATH="$PATH:/opt/agent-tools/bin" ;; esac
+[ "${BUN_INSTALL_BIN:-}" = /home/bun/.bun/bin ] || BUN_INSTALL_BIN=/home/bun/.bun/bin
+export PATH BUN_INSTALL_BIN
 
 run_as_bun() {
   if [ "$(id -u)" = "0" ]; then
@@ -30,10 +39,12 @@ run_as_bun() {
   fi
 }
 
-# Keep CCS current without a rebuild: compare the commit this tree was built
-# from against what CCS_REF resolves to upstream, and reinstall when they
-# differ. Opt out with CCS_AUTO_UPDATE=0 (or by pinning CCS_REF to a tag, which
-# only moves when the tag does).
+# Opt-in (CCS_AUTO_UPDATE=1): keep CCS current without a rebuild by comparing
+# the commit this tree was built from against what CCS_REF resolves to
+# upstream, and reinstalling when they differ. Off by default: it runs
+# whatever was pushed upstream, untested, in a container holding your tokens;
+# the published image is the version that passed verify.sh. Pinning CCS_REF to
+# a tag limits the update to moves of that tag.
 #
 # The new tree is built COMPLETE in a temp dir and only then swapped in: a
 # failed clone or install leaves the running version untouched, because /app is
@@ -42,7 +53,7 @@ run_as_bun() {
 # The update lives in that writable layer, so it survives a restart and is
 # discarded on a recreate — which pulls a fresh image anyway.
 ccs_auto_update() {
-  [ "${CCS_AUTO_UPDATE:-1}" = "1" ] || return 0
+  [ "${CCS_AUTO_UPDATE:-0}" = "1" ] || return 0
   [ -n "${CCS_REPO:-}" ] || return 0
 
   current="$(cat /app/.ccs-revision 2>/dev/null || true)"
@@ -125,7 +136,8 @@ port_sessions() {
   set --
   for id in $ids; do set -- "$@" --id "$id"; done
   echo "[ccs] OpenMemory: syncing $from sessions to $to." >&2
-  if ! run_as_bun openmemory port --from "$from" --to "$to" "$@"; then
+  # stdout is one progress line per session (about 70 per start); keep stderr.
+  if ! run_as_bun openmemory port --from "$from" --to "$to" "$@" >/dev/null; then
     echo "[ccs] OpenMemory: $from to $to sync failed; continuing startup." >&2
   fi
 }
@@ -153,13 +165,14 @@ prune_orphan_worktrees() {
     echo "[ccs] worktrees: cannot read chats.db; skipping prune." >&2
     return 0
   fi
-  pruned=0 kept=0
+  pruned=0 kept=0 broken=0
   for wt in "$root"/*/*; do
     [ -d "$wt" ] || continue
     printf '%s\n' "$used" | grep -qxF "$wt" && continue
     # Not a worktree at all (crash between mkdir and `worktree add`).
     if [ ! -e "$wt/.git" ]; then rm -rf "$wt"; continue; fi
-    repo="$(run_as_bun git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" || continue
+    repo="$(run_as_bun git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+      || { broken=$((broken + 1)); continue; }
     branch="$(run_as_bun git -C "$wt" symbolic-ref --quiet --short HEAD)" || branch=
     if run_as_bun git --git-dir="$repo" worktree remove "$wt" 2>/dev/null; then
       pruned=$((pruned + 1))
@@ -171,6 +184,7 @@ prune_orphan_worktrees() {
   find "$root" -mindepth 1 -maxdepth 1 -type d -empty -delete
   [ "$pruned" -eq 0 ] || echo "[ccs] worktrees: removed $pruned orphan worktree(s)." >&2
   [ "$kept" -eq 0 ] || echo "[ccs] worktrees: kept $kept orphan worktree(s) with uncommitted changes." >&2
+  [ "$broken" -eq 0 ] || echo "[ccs] worktrees: kept $broken orphan worktree(s) whose repository link is broken; check them by hand (git worktree repair)." >&2
   return 0
 }
 
@@ -196,11 +210,15 @@ link_tokless_skills() {
   for link in "$skills_dir"/* /app/skills/*; do
     [ -L "$link" ] && [ ! -e "$link" ] || continue
     case "$(readlink "$link")" in
-      /home/bun/.local/lib/node_modules/*) rm -f "$link" ;;
+      /home/bun/.local/lib/node_modules/*|/home/bun/.bun/install/global/node_modules/*) rm -f "$link" ;;
     esac
   done
 
-  for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/*; do
+  # tokless installs its npm tools with npm (~/.local/lib) or, when no Node.js
+  # is present, with Bun (~/.bun/install/global); tokless 1.0.2x switched this
+  # image to the second.
+  for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/* \
+                    /home/bun/.bun/install/global/node_modules/*/skills/*; do
     [ -d "$pkg_skills" ] || continue
     target="$skills_dir/$(basename "$pkg_skills")"
     if [ -L "$target" ]; then
@@ -524,6 +542,16 @@ verify_privacy
 # conventions.
 register_projectmem_projects() {
   workdir="${WORKDIR:-/app/workspace}"
+  # Agents running in a CCS worktree (or /tmp) register that directory too, so
+  # the registry fills with throwaway paths. Forget those and any path that no
+  # longer exists; pjm leaves the repo and its memory untouched.
+  jq -r '.[]?' /home/bun/.projectmem/projects.json 2>/dev/null | while IFS= read -r p; do
+    case "$p" in
+      /app/data/worktrees/*|/tmp|/tmp/*) ;;
+      *) [ -d "$p" ] && continue ;;
+    esac
+    run_as_bun /home/bun/.local/bin/pjm project remove "$p" >/dev/null 2>&1 || true
+  done
   for project in "$workdir"/*/; do
     project="${project%/}"
     [ -d "$project" ] || continue

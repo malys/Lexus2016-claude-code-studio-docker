@@ -7,9 +7,16 @@ ARG CCS_REF=main
 # Keep the agent/tool versions overrideable from CI.
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
-ARG TOKLESS_REF=main
-ARG OPENMEMORY_REF=main
-ARG HEADROOM_VERSION=0.37.0
+# Pinned: a floating ref changed the image under us once already (tokless
+# moved its npm tools from npm to Bun between two weekly builds). Renovate
+# (renovate.json) proposes the bumps; CI's verify.sh gates every one.
+# renovate: datasource=github-releases depName=HoangP8/tokless
+ARG TOKLESS_VERSION=v1.0.28
+# OpenMemory publishes no releases: pin a commit of main.
+# renovate: datasource=git-refs depName=https://github.com/mem0ai/openmemory.git currentValue=main
+ARG OPENMEMORY_REF=2df78cc48e5f688a771fee5b39899325accc2450
+# renovate: datasource=pypi depName=headroom-ai
+ARG HEADROOM_VERSION=0.46.0
 
 # -----------------------------------------------------------------------------
 # Builder: fetch and build CCS from the upstream repository.
@@ -35,18 +42,6 @@ COPY scripts/ccs-fetch.sh /usr/local/bin/ccs-fetch.sh
 RUN chmod 0755 /usr/local/bin/ccs-fetch.sh \
     && ccs-fetch.sh /src "${CCS_REPO}" "${CCS_REF}"
 
-WORKDIR /src
-
-# Copy only the application and its runtime dependencies into the final stage.
-# A small manifest is retained for build metadata/debugging.
-RUN mkdir -p /out/app \
-    && cp -a package.json package-lock.json server.js bin public skills scripts hooks \
-          config.example.json auth.js auth-errors.js db-adapter.js claude-cli.js \
-          claude-interactive.js claude-ssh.js mcp-ask-user.js mcp-notify.js \
-          mcp-set-ui-state.js mcp-task-manager.js mcp-user-interrupt.js \
-          rate-limit-utils.js telegram-bot-forum.js telegram-bot-i18n.js \
-          telegram-bot.js tunnel-manager.js /out/app/ \
-    && cp -a node_modules /out/app/bun_modules
 
 # -----------------------------------------------------------------------------
 # Runtime
@@ -55,7 +50,7 @@ FROM ${BUN_IMAGE} AS runtime
 
 ARG CLAUDE_CODE_VERSION
 ARG CODEX_VERSION
-ARG TOKLESS_REF
+ARG TOKLESS_VERSION
 ARG OPENMEMORY_REF
 ARG HEADROOM_VERSION
 ARG CCS_REPO
@@ -85,11 +80,15 @@ ENV BUN_INSTALL_BIN=/home/bun/.bun/bin
 # libatomic1: the Node.js that tokless downloads (v26) links against
 # libatomic.so.1. Without it every tokless npm install (codegraph,
 # context-mode) fails while tokless itself still exits 0.
+# gh comes from GitHub's own apt repository: Debian's package lags by a year.
 # gh authenticates from GH_TOKEN at runtime; the system credential helper lets
 # plain `git push/clone` over https://github.com use the same token.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && curl -fsSL -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+         https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+         > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
     libatomic1 \
     git \
     jq \
@@ -100,6 +99,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openssh-client \
       procps \
       gosu \
+      tini \
       python3 \
       python3-venv \
     && rm -rf /var/lib/apt/lists/* \
@@ -125,7 +125,8 @@ RUN bun install -g \
 RUN ln -s /usr/local/bin/bun /usr/local/bin/node
 
 # Headroom's stdio MCP server. Keep it in an image-owned venv so persistent
-# user config volumes cannot hide or replace its runtime. ProjectMem is
+# user config volumes cannot hide or replace its runtime. headroom-ai depends
+# on ast-grep-cli, so `ast-grep` (structural code search) lands on PATH too. ProjectMem is
 # installed and wired by tokless (see TOKLESS_TOOLS below).
 RUN python3 -m venv /opt/agent-tools \
     && /opt/agent-tools/bin/pip install --no-cache-dir \
@@ -180,10 +181,12 @@ RUN codex plugin marketplace add DietrichGebert/ponytail \
 # Install Bun, clone the selected OpenMemory ref, install production runtime
 # dependencies, and create the same launcher shape as the upstream installer.
 ARG OPENMEMORY_REF
-RUN git clone --depth 1 --branch "${OPENMEMORY_REF}" \
-         https://github.com/mem0ai/openmemory.git \
-         /home/bun/.local/lib/openmemory/src \
-    && cd /home/bun/.local/lib/openmemory/src/cli \
+RUN git init -q /home/bun/.local/lib/openmemory/src \
+    && cd /home/bun/.local/lib/openmemory/src \
+    && git fetch -q --depth 1 https://github.com/mem0ai/openmemory.git "${OPENMEMORY_REF}" \
+    && git checkout -q FETCH_HEAD \
+    && rm -rf .git \
+    && cd cli \
     && bun install --production \
     && printf '%s\n' \
          '#!/bin/sh' \
@@ -194,14 +197,11 @@ RUN git clone --depth 1 --branch "${OPENMEMORY_REF}" \
     && chmod 0755 /home/bun/.local/bin/openmemory \
     && bun pm cache rm
 
-# tokless installer: upstream documents the curl installer and automatic agent
-# detection/selection. Only Claude and Codex are installed in this image.
-# Download to temp file first to provide better error diagnostics.
-# The installer ends by running `tokless </dev/tty`. Under `docker build`
-# /dev/tty passes its `-r` test but cannot be opened ("No such device or
-# address"), so the installer exits non-zero after placing the binary. Ignore
-# that exit only; the wiring run below must succeed, and the smoke test checks
-# the tools it installs.
+# tokless binary, pinned and checked against the release's own SHA256SUMS.
+# The upstream installer always takes the LATEST release whatever ref it is
+# fetched from, and ends by opening /dev/tty, which fails under docker build;
+# so download the pinned asset directly. tokless itself still installs the
+# latest release of each tool it manages — verify.sh is the gate for those.
 # TOKLESS_TOOLS is an explicit list so a tool added upstream never lands in the
 # image unchosen; the entrypoint re-wires the same list on every start.
 # - headroom is left out: its tokless integration is proxy-only (routes all
@@ -209,12 +209,20 @@ RUN git clone --depth 1 --branch "${OPENMEMORY_REF}" \
 # - ponytail is left out: the bundled ponytail plugin already injects the same
 #   rules on Claude and Codex, so a second copy in CLAUDE.md/AGENTS.md would
 #   only double the per-session token cost.
-ARG TOKLESS_REF
+ARG TOKLESS_VERSION
 ENV TOKLESS_TOOLS=rtk,caveman,principles,codegraph,context-mode,projectmem
-RUN curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/HoangP8/tokless/${TOKLESS_REF}/scripts/install.sh" \
-    && { bash /tmp/install.sh || true; } \
-    && tokless --agents claude,codex --tools "${TOKLESS_TOOLS}" \
-    && rm -f /tmp/install.sh
+RUN case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
+    && base="https://github.com/HoangP8/tokless/releases/download/${TOKLESS_VERSION}" \
+    && cd /tmp \
+    && curl -fsSL -o "tokless-linux-${arch}" "${base}/tokless-linux-${arch}" \
+    && curl -fsSL -o SHA256SUMS "${base}/SHA256SUMS" \
+    && grep " tokless-linux-${arch}\$" SHA256SUMS | sha256sum -c - \
+    && install -m 0755 "tokless-linux-${arch}" /home/bun/.local/bin/tokless \
+    && rm -f "tokless-linux-${arch}" SHA256SUMS \
+    && mkdir -p /home/bun/.local/share/tokless \
+    && printf '{"method":"install script","path":"/home/bun/.local/bin/tokless","version":"%s","at":"%s"}\n' \
+         "$(tokless --version)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /home/bun/.local/share/tokless/install.json \
+    && tokless --agents claude,codex --tools "${TOKLESS_TOOLS}"
 
 # rtk 1.2.0 and later ship an x86_64 musl binary whose bundled mimalloc uses
 # AVX without checking the CPU (rtk-ai/rtk#5043): it dies with SIGILL on CPUs
@@ -238,7 +246,8 @@ RUN if [ "$(uname -m)" = x86_64 ]; then \
 # ctx-stats, etc. — are left under node_modules and never linked into
 # ~/.claude/skills, where Claude Code (and the mirror step below) look for
 # them. Link them in ourselves.
-RUN for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/*; do \
+RUN for pkg_skills in /home/bun/.local/lib/node_modules/*/skills/* \
+                      /home/bun/.bun/install/global/node_modules/*/skills/*; do \
       [ -d "$pkg_skills" ] || continue; \
       ln -s "$pkg_skills" "/home/bun/.claude/skills/$(basename "$pkg_skills")"; \
     done 2>/dev/null || true
@@ -257,17 +266,23 @@ RUN touch /app/data/config.json \
 
 # Build-time smoke test. Every tool must resolve from PATH in both a plain
 # shell (CCS, docker exec) and a login shell (tmux, `bash -l`).
-RUN check='for t in claude codex node tokless rtk codegraph context-mode openmemory tmux pjm headroom gh sqlite3; do command -v "$t" >/dev/null || { echo "not on PATH: $t" >&2; exit 1; }; done' \
+RUN check='for t in claude codex node tokless rtk codegraph context-mode openmemory tmux pjm headroom ast-grep gh sqlite3; do command -v "$t" >/dev/null || { echo "not on PATH: $t" >&2; exit 1; }; done' \
     && sh -c "$check" \
     && bash -lc "$check" \
     && pjm --help >/dev/null \
     && headroom --version \
+    && headroom mcp serve --help >/dev/null \
     && test -f /app/server.js \
     && test -s /app/.ccs-revision
 
 VOLUME ["/app/data", "/app/workspace", "/app/skills", "/home/bun/.claude", "/home/bun/.codex", "/home/bun/.config", "/home/bun/.openmemory", "/home/bun/.local/share/openmemory", "/home/bun/.projectmem", "/home/bun/.headroom"]
 
 EXPOSE 3000
+
+# Unauthenticated liveness endpoint of CCS. The start period covers a startup
+# that reinstalls CCS (CCS_AUTO_UPDATE=1) before the server listens.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null || exit 1
 
 # The container starts as root so the entrypoint can fix ownership of bind-mounted
 # host volumes (Docker creates missing bind-mount dirs as root) before dropping to
@@ -277,5 +292,8 @@ USER root
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+# tini reaps zombies (bun does not, and every session spawns MCP/git/tmux
+# children). Baked in because not every orchestrator offers `init: true`
+# (Cosmos does not); -s keeps it a working subreaper when one does add an init.
+ENTRYPOINT ["tini", "-s", "--", "docker-entrypoint.sh"]
 CMD ["bun", "server.js"]

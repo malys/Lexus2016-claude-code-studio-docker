@@ -58,14 +58,15 @@ GitHub: set `GH_TOKEN` (add `-e GH_TOKEN=...`, or put it in `.env` for Compose).
 
 ## Self-update
 
-At every container start the entrypoint resolves `CCS_REF` upstream and
-reinstalls CCS when it points at a different commit than the running tree
+Opt-in (`CCS_AUTO_UPDATE=1`). At every container start the entrypoint resolves
+`CCS_REF` upstream and reinstalls CCS when it points at a different commit than
+the running tree
 (`/app/.ccs-revision`). Nothing else is touched — the CLIs, plugins and MCP
 servers move with the image.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `CCS_AUTO_UPDATE` | `1` | `0` disables the check entirely |
+| `CCS_AUTO_UPDATE` | `0` | `1` enables the check. Off by default: upstream code runs untested, with your tokens |
 | `CCS_REPO` | upstream CCS repository | Source to track |
 | `CCS_REF` | branch/tag baked at build time | A tag only moves when the tag does |
 
@@ -189,13 +190,13 @@ docker build \
   --build-arg CCS_REF=main \
   --build-arg CLAUDE_CODE_VERSION=latest \
   --build-arg CODEX_VERSION=latest \
-  --build-arg TOKLESS_REF=main \
-  --build-arg OPENMEMORY_REF=main \
-  --build-arg HEADROOM_VERSION=0.37.0 \
   -t ccs-full:local .
 ```
 
-For reproducible releases, replace the rolling refs with immutable upstream tags or commit SHAs.
+tokless (`TOKLESS_VERSION`), OpenMemory (`OPENMEMORY_REF`, a commit) and Headroom
+(`HEADROOM_VERSION`) are pinned in the Dockerfile; Renovate (`renovate.json`)
+proposes their bumps and CI runs `scripts/verify.sh` on each one, also before
+every publish. Claude Code and Codex stay on `latest` by design.
 
 ## Security notes
 

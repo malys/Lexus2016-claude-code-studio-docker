@@ -12,10 +12,13 @@ docker run --rm "$IMAGE" bash -lc '
   command -v openmemory
   pjm --help >/dev/null
   headroom --version
+  headroom mcp serve --help >/dev/null
+  command -v ast-grep
   openmemory --help >/dev/null
   openmemory port --from claude-code --to codex --all >/dev/null
   openmemory port --from codex --to claude-code --all >/dev/null
   command -v tmux
+  test "$(ps -o comm= -p 1)" = tini
   test "$(ulimit -c)" = 0
   [ "$(uname -m)" != x86_64 ] || /home/bun/.local/lib/rtk-baseline/rtk --version
   command -v node

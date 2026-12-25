@@ -13,8 +13,6 @@ services:
     #  context: .
     #  dockerfile: Dockerfile
     container_name: claude-code-studio
-    # tini as PID 1: bun does not reap, so exited MCP/tmux children stay zombies.
-    init: true
     # Hard cap. Each open Claude session costs ~1.2 GB (claude + its MCP servers).
     mem_limit: ${CCS_MEM_LIMIT:-4g}
     ports:
@@ -24,9 +22,10 @@ services:
         required: false
     environment:
       - NODE_ENV=production
-      # CCS is re-installed from upstream at each start when the ref moved.
-      # Set to 0 to freeze the version baked into the image.
-      - CCS_AUTO_UPDATE=${CCS_AUTO_UPDATE:-1}
+      # 1 = re-install CCS from upstream at each start when the ref moved.
+      # Off by default: that code is untested and runs with your tokens; the
+      # image tag is the version that passed the smoke test.
+      - CCS_AUTO_UPDATE=${CCS_AUTO_UPDATE:-0}
       # Rules pinned at the top of ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
       # on every start (survives the tokless rewrite). Multi-line: set it in .env
       # inside double quotes, line breaks kept: CCS_AGENT_RULES="..."
