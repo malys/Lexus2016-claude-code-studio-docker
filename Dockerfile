@@ -39,6 +39,9 @@ COPY scripts/ccs-fetch.sh /usr/local/bin/ccs-fetch.sh
 # One definition of "a runnable CCS tree" — the entrypoint's startup updater
 # runs the same script, so a self-updated container and a rebuilt image are the
 # same code.
+# CCS_COMMIT is only a cache key: CI passes the commit CCS_REF points at, so
+# this layer is rebuilt when upstream moves and reused when it has not.
+ARG CCS_COMMIT=
 RUN chmod 0755 /usr/local/bin/ccs-fetch.sh \
     && ccs-fetch.sh /src "${CCS_REPO}" "${CCS_REF}"
 

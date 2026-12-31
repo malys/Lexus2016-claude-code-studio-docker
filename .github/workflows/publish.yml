@@ -14,7 +14,7 @@ on:
         default: ""
         type: string
   schedule:
-    - cron: "20 3 * * 1"
+    - cron: "20 3 * * *"
   repository_dispatch:
     types: [ccs-release]
   push:
@@ -58,8 +58,22 @@ jobs:
             ref="${GITHUB_REF_NAME}"
           fi
 
-          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
-          echo "CCS ref: ${ref}"
+          # "main" and "latest" are the same string whatever they point at, so
+          # the layer cache would keep serving the first build. Resolve them.
+          commit="$(git ls-remote https://github.com/Lexus2016/claude-code-studio.git \
+            "refs/heads/${ref}" "refs/tags/${ref}" "refs/tags/${ref}^{}" | awk 'END{print $1}')"
+          [[ -n "$commit" ]] || { echo "::error::CCS ref not found: ${ref}"; exit 1; }
+          claude="$(npm view @anthropic-ai/claude-code version)"
+          codex="$(npm view @openai/codex version)"
+          [[ -n "$claude" && -n "$codex" ]]
+
+          {
+            echo "ref=${ref}"
+            echo "commit=${commit}"
+            echo "claude=${claude}"
+            echo "codex=${codex}"
+          } >> "$GITHUB_OUTPUT"
+          echo "CCS ${ref} (${commit}), Claude Code ${claude}, Codex ${codex}"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -101,8 +115,9 @@ jobs:
           tags: ccs-full:verify
           build-args: |
             CCS_REF=${{ steps.ccs.outputs.ref }}
-            CLAUDE_CODE_VERSION=latest
-            CODEX_VERSION=latest
+            CCS_COMMIT=${{ steps.ccs.outputs.commit }}
+            CLAUDE_CODE_VERSION=${{ steps.ccs.outputs.claude }}
+            CODEX_VERSION=${{ steps.ccs.outputs.codex }}
           cache-from: type=gha,scope=ccs-full
           cache-to: type=gha,mode=max,scope=ccs-full
 
@@ -121,8 +136,9 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             CCS_REF=${{ steps.ccs.outputs.ref }}
-            CLAUDE_CODE_VERSION=latest
-            CODEX_VERSION=latest
+            CCS_COMMIT=${{ steps.ccs.outputs.commit }}
+            CLAUDE_CODE_VERSION=${{ steps.ccs.outputs.claude }}
+            CODEX_VERSION=${{ steps.ccs.outputs.codex }}
           cache-from: type=gha,scope=ccs-full
           cache-to: type=gha,mode=max,scope=ccs-full
 
@@ -139,9 +155,9 @@ jobs:
             echo "## Build summary"
             echo
             echo "- Image: \\`${REGISTRY}/${IMAGE_NAME}:full\\`"
-            echo "- CCS ref: \\`${{ steps.ccs.outputs.ref }}\\`"
-            echo "- Claude Code: latest at build time"
-            echo "- Codex CLI: latest at build time"
+            echo "- CCS ref: \\`${{ steps.ccs.outputs.ref }}\\` (${{ steps.ccs.outputs.commit }})"
+            echo "- Claude Code: ${{ steps.ccs.outputs.claude }}"
+            echo "- Codex CLI: ${{ steps.ccs.outputs.codex }}"
             echo "- tokless, OpenMemory, Headroom: pinned in the Dockerfile"
             echo "- Platforms: linux/amd64, linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
